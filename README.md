@@ -4,6 +4,8 @@
 
 # 🔗 GitHub Pages URL Shortener
 
+GreyHat campaign reporting is documented in [reporting/README.md](reporting/README.md). It combines aggregate click, social-impression and meeting-attendance exports locally; it does not change short-link creation or click tracking.
+
 This is a minimal URL shortener that can be entirely hosted on GitHub pages. It
 does not need the maintenance of any servers or databases and can be hosted
 entirely on GitHub for free!
