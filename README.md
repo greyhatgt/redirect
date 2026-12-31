@@ -26,6 +26,27 @@ And on GitHub trending!
 
 1. The newly created short url can be accessed via `nlsn.cf/{issue_number}`
 
+## 🛠 Managing GreyHat links
+
+Open [greyhatgt.org/redirect/manage](https://greyhatgt.org/redirect/manage) to
+create links, filter them by campaign and download QR codes. Only links created
+by the users in `ALLOWED_USERS` at the top of `links.js` work.
+
+Each link is an open GitHub issue. The page fills in the issue for you:
+
+- The title is the destination, 256 characters at most.
+- The first line of the body is the slug.
+- An optional line such as `campaign: fall-workshop` sets the campaign.
+
+To change a link, edit its issue. To remove it, close the issue. If two links
+have the same slug, the older one is used.
+
+GitHub allows 60 lookups per hour from one IP address. Many people opening short
+links on the same Wi-Fi can reach that limit.
+
+Run the tests with `node --test`. `qrcode.js` is an unmodified copy of
+[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (MIT).
+
 ## ☕️ Features
 
 1. Unlike many URL shorteners, this one ~~does not need a database~~ uses a
@@ -62,16 +83,17 @@ be reliable. Do proceed at your own risk!_
 1. If you are using GitHub page's default domain i.e. Something like
    `https://<username>.github.io/<repo-name>/`
    1. Delete the `CNAME` file.
-   1. Change `var PATH_SEGMENTS_TO_SKIP = 0;` at the top of `404.html` to
+   1. Change `var PATH_SEGMENTS_TO_SKIP = 0;` in `404.html` to
       `var PATH_SEGMENTS_TO_SKIP = 1;`.
       1. This is as GitHub domains have an additional path segment (the repo
          name) after the host name.
+   1. Change the `/redirect/links.js` path in `404.html` to match where your
+      site is served.
 1. Create a new repo as a database. (Or you could use your forked repo)
-   1. Update `var GITHUB_ISSUES_LINK = "<your-github-issues-link>";` at the top
-      of `404.html` accordingly afterwards.
-      1. Format for `GITHUB_ISSUES_LINK`:
-         `https://api.github.com/repos/{owner}/{repo}/issues/`
-      1. Remember the trailing `/`!
+   1. Update `ISSUES_API`, `NEW_ISSUE_URL`, `SHORT_BASE` and `ALLOWED_USERS` at
+      the top of `links.js` accordingly afterwards.
+      1. Format for `ISSUES_API`:
+         `https://api.github.com/repos/{owner}/{repo}/issues`
 1. Push your changes to your forked repo, and your low cost and cool as heck URL
    shortener will be ready for use!
 
