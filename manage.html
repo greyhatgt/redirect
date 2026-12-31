@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Manage short links</title>
+	<style>
+		:root { color-scheme: light dark; --line: #8886; --error: light-dark(#b3261e, #ffb4ab); }
+		* { box-sizing: border-box; }
+		body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+		h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+		h2 { font-size: 1.2rem; margin: 2.5rem 0 .5rem; }
+		label { display: block; font-weight: 600; margin-top: 1rem; }
+		input, select, button { font: inherit; padding: .5rem .75rem; min-height: 2.75rem; }
+		input { width: 100%; }
+		small { display: block; }
+		.error { color: var(--error); }
+		.error:empty { display: none; }
+		form button { margin-top: 1.25rem; }
+		.toolbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+		.toolbar label { margin: 0; }
+		#links { list-style: none; margin: 1rem 0 0; padding: 0; }
+		#links li { border-top: 1px solid var(--line); padding: 1rem 0; }
+		#links p { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+		.short { font-weight: 600; }
+		dialog { max-width: calc(100vw - 2rem); border: 1px solid var(--line); border-radius: .5rem; text-align: center; }
+		dialog p { overflow-wrap: anywhere; }
+		canvas { width: 240px; height: 240px; }
+		dialog .toolbar { justify-content: center; }
+	</style>
+</head>
+
+<body>
+	<main>
+		<h1>Manage short links</h1>
+
+		<form id="create" novalidate>
+			<label for="url">Destination</label>
+			<input id="url" type="url" placeholder="https://" autocomplete="off" aria-describedby="url-error" />
+			<small id="url-error" class="error"></small>
+
+			<label for="slug">Slug</label>
+			<input id="slug" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="slug-help slug-error" />
+			<small id="slug-help">The end of the short link, such as fall-workshop. Leave it blank for a random one.</small>
+			<small id="slug-error" class="error"></small>
+
+			<label for="campaign">Campaign (optional)</label>
+			<input id="campaign" list="campaigns" autocomplete="off" autocapitalize="none" spellcheck="false" />
+			<datalist id="campaigns"></datalist>
+
+			<button id="submit" disabled>Continue on GitHub</button>
+			<p id="create-status" role="status"></p>
+		</form>
+
+		<h2>Links</h2>
+		<div class="toolbar">
+			<label for="filter">Campaign</label>
+			<select id="filter"></select>
+			<button id="refresh" type="button">Refresh</button>
+		</div>
+		<p id="list-status" role="status"></p>
+		<p>
+			Edit opens the link's GitHub issue. The title is the destination and the first line is the slug.
+			To set a campaign, add a line such as <code>campaign: fall-workshop</code>. To remove a link, close its issue.
+			You may only be able to edit links you created.
+		</p>
+		<ul id="links"></ul>
+		<p>Only links created by these GitHub users work: <span id="users"></span>.</p>
+	</main>
+
+	<dialog id="qr" aria-labelledby="qr-title">
+		<p id="qr-title" class="short"></p>
+		<canvas id="qr-canvas" role="img" aria-label="QR code"></canvas>
+		<div class="toolbar">
+			<button id="qr-download" type="button">Download PNG</button>
+			<button id="qr-copy" type="button">Copy image</button>
+			<button id="qr-close" type="button">Close</button>
+		</div>
+		<p id="qr-status" role="status"></p>
+	</dialog>
+
+	<script src="links.js"></script>
+	<script src="qrcode.js"></script>
+	<script>
+		var ALL = "all";
+		var NO_CAMPAIGN = "none";
+		var links = [];
+
+		function $(id) { return document.getElementById(id); }
+
+		function element(tag, text, className) {
+			var node = document.createElement(tag);
+			node.textContent = text;
+			if (className) node.className = className;
+			return node;
+		}
+
+		function button(text, label, onClick) {
+			var node = element("button", text);
+			node.type = "button";
+			node.setAttribute("aria-label", label);
+			node.addEventListener("click", onClick);
+			return node;
+		}
+
+		function renderFilter() {
+			var selected = $("filter").value || ALL;
+			var campaigns = Array.from(new Set(links.map(function (link) { return link.campaign; }).filter(Boolean))).sort();
+			$("filter").replaceChildren(new Option("All links", ALL), new Option("No campaign", NO_CAMPAIGN));
+			// The prefix keeps a campaign named "all" or "none" apart from the two fixed options
+			campaigns.forEach(function (name) { $("filter").add(new Option(name, "=" + name)); });
+			$("filter").value = selected;
+			if (!$("filter").value) $("filter").value = ALL;
+			$("campaigns").replaceChildren(...campaigns.map(function (name) { return new Option(name); }));
+		}
+
+		function renderLinks() {
+			var filter = $("filter").value;
+			var shown = links.filter(function (link) {
+				if (filter === ALL) return true;
+				return filter === NO_CAMPAIGN ? !link.campaign : "=" + link.campaign === filter;
+			});
+			// Newest first, because that is usually the link someone just made
+			$("links").replaceChildren(...shown.reverse().map(renderLink));
+			$("list-status").textContent = shown.length + (shown.length === 1 ? " link" : " links");
+		}
+
+		function renderLink(link) {
+			var item = document.createElement("li");
+			var shortUrl = SHORT_BASE + link.slug;
+			// Compare with older links only, because the oldest one keeps the slug
+			var problem = slugError(link.slug, links.slice(0, links.indexOf(link)));
+
+			item.append(element("p", link.slug || "(no slug, issue " + link.number + ")", "short"));
+			var destination = element("a", link.url);
+			destination.href = link.url;
+			destination.rel = "noreferrer";
+			var line = document.createElement("p");
+			line.append(destination);
+			item.append(line);
+			item.append(element("p", (link.campaign ? "Campaign: " + link.campaign : "No campaign") + ". Created by " + link.author + "."));
+			if (problem) item.append(element("p", "Needs fixing. " + problem, "error"));
+
+			var actions = element("div", "", "toolbar");
+			var name = link.slug || "issue " + link.number;
+			var status = element("span", "");
+			status.setAttribute("role", "status");
+			if (!problem) {
+				actions.append(button("Copy link", "Copy link for " + name, function () {
+					copy(function () { return navigator.clipboard.writeText(shortUrl); }, status, "Copied");
+				}));
+				actions.append(button("QR code", "QR code for " + name, function () { showQr(link.slug, shortUrl); }));
+			}
+			var edit = element("a", "Edit on GitHub");
+			edit.href = link.editUrl;
+			edit.target = "_blank";
+			edit.rel = "noopener";
+			edit.setAttribute("aria-label", "Edit " + name + " on GitHub");
+			actions.append(edit, status);
+			item.append(actions);
+			return item;
+		}
+
+		async function copy(write, status, message) {
+			try {
+				await write();
+				status.textContent = message;
+			} catch (e) {
+				status.textContent = "The browser blocked copying.";
+			}
+		}
+
+		async function refresh() {
+			$("refresh").disabled = true;
+			$("list-status").textContent = "Loading links...";
+			try {
+				links = await loadLinks();
+				renderFilter();
+				renderLinks();
+				// Slugs can only be checked for duplicates once the list has loaded
+				$("submit").disabled = false;
+			} catch (error) {
+				$("list-status").textContent = "Could not load links. " + error.message;
+			}
+			$("refresh").disabled = false;
+		}
+
+		function showQr(slug, shortUrl) {
+			var code = qrcode(0, "M");
+			code.addData(shortUrl);
+			code.make();
+
+			var scale = 24;
+			var margin = 4; // blank modules scanners need around the code
+			var count = code.getModuleCount();
+			var canvas = $("qr-canvas");
+			canvas.width = canvas.height = (count + margin * 2) * scale;
+			var context = canvas.getContext("2d");
+			context.fillStyle = "#fff";
+			context.fillRect(0, 0, canvas.width, canvas.height);
+			context.fillStyle = "#000";
+			for (var row = 0; row < count; row++) {
+				for (var column = 0; column < count; column++) {
+					if (code.isDark(row, column)) context.fillRect((column + margin) * scale, (row + margin) * scale, scale, scale);
+				}
+			}
+
+			$("qr-title").textContent = shortUrl;
+			$("qr-status").textContent = "";
+			$("qr-download").onclick = function () {
+				var download = document.createElement("a");
+				download.href = canvas.toDataURL("image/png");
+				download.download = slug + ".png";
+				download.click();
+			};
+			$("qr-copy").onclick = function () {
+				copy(function () {
+					var png = new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+					return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+				}, $("qr-status"), "Image copied");
+			};
+			$("qr").showModal();
+		}
+
+		function showError(id, message) {
+			$(id + "-error").textContent = message;
+			$(id).setAttribute("aria-invalid", String(!!message));
+			return message;
+		}
+
+		["slug", "campaign"].forEach(function (id) {
+			$(id).addEventListener("change", function () { $(id).value = toSlug($(id).value); });
+		});
+
+		$("create").addEventListener("submit", function (event) {
+			event.preventDefault();
+			var url = $("url").value.trim();
+			if (!$("slug").value) $("slug").value = randomSlug(links);
+			var slug = $("slug").value;
+
+			var urlProblem = "";
+			if (!isUrl(url)) urlProblem = "Enter a full web address that starts with https://.";
+			else if (url.length > MAX_URL_LENGTH) urlProblem = "GitHub allows " + MAX_URL_LENGTH + " characters at most. This address has " + url.length + ".";
+			showError("url", urlProblem);
+			var slugProblem = showError("slug", slugError(slug, links));
+			$("create-status").textContent = "";
+			if (urlProblem || slugProblem) {
+				$(urlProblem ? "url" : "slug").focus();
+				return;
+			}
+
+			window.open(newIssueUrl(url, slug, $("campaign").value), "_blank", "noopener");
+			$("create-status").textContent = "Create the issue in the GitHub tab, then come back and press Refresh. The link can take a minute to appear.";
+		});
+
+		$("filter").addEventListener("change", renderLinks);
+		$("refresh").addEventListener("click", refresh);
+		$("qr-close").addEventListener("click", function () { $("qr").close(); });
+		$("users").textContent = ALLOWED_USERS.join(", ");
+		refresh();
+	</script>
+</body>
+
+</html>
